@@ -65,6 +65,7 @@
               {{ pihole_container_network }}
           register: pihole_network_deletion_result
           changed_when: pihole_container_network in pihole_network_deletion_result.stdout
+          failed_when: pihole_network_deletion_result.rc != 0 and 'not found' not in pihole_network_deletion_result.stderr
 
 - name: Check existence of Pi-hole local data path
   ansible.builtin.stat:
