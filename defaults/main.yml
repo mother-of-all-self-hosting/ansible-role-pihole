@@ -19,6 +19,8 @@ pihole_data_path: "{{ pihole_base_path }}/data"
 # renovate: datasource=docker depName=pihole/pihole
 pihole_version: 2026.11.0
 
+pihole_architecture: amd64
+
 pihole_uid: ""
 pihole_gid: ""
 

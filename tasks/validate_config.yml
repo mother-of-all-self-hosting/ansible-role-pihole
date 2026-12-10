@@ -15,6 +15,13 @@
     - pihole_gid
     - pihole_environment_variables_ftlconf_webserver_api_password
 
+- name: Fail if Pi-hole architecture is not supported
+  ansible.builtin.fail:
+    msg: >-
+      Your configuration specifies a CPU architecture (`{{ pihole_architecture }}`) which is not currently supported.
+      This Pi-hole role also does not support self-building yet, so it's not possible to make use of it.
+  when: "pihole_architecture not in ['amd64', 'arm32', 'arm64', 'i386', 'riscv64']"
+
 # Pi-hole answers every client that reaches it, and Docker publishes a port given
 # without an address on all network interfaces, bypassing the host's firewall.
 - name: Fail if a Pi-hole DNS port is published without an address
