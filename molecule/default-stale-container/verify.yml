@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Run the default scenario's Pi-hole verification before making changes
+  ansible.builtin.import_playbook: ../default/verify.yml
+
+# A container's configuration (environment variables, labels, etc.) is frozen at creation time.
+#
+# This scenario emulates a run which changed Pi-hole's configuration,
+# but did not get to restart the service (e.g. because it failed midway).
+#
+# It then verifies that:
+# - subsequent runs still consider a restart necessary, even though the configuration files no longer change
+# - running in check mode works and does not restart anything
+# - once the service manager restarts the service, the container is no longer considered stale
+- name: Verify Pi-hole recovers from a stale container
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Retrieve the original Pi-hole container ID
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} pihole
+      register: pihole_original_container_id
+      changed_when: false
+
+    - name: Change the Pi-hole configuration
+      ansible.builtin.set_fact:
+        pihole_environment_variables_tz: Europe/Sofia
+
+    - name: Apply the changed configuration without restarting Pi-hole
+      ansible.builtin.include_role:
+        name: "{{ role_name }}"
+        public: true
+      loop:
+        - com.devture.ansible.role.playbook_help
+        - com.devture.ansible.role.systemd_docker_base
+      loop_control:
+        loop_var: role_name
+
+    - name: Install Pi-hole with the changed configuration
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Pi-hole restart is considered necessary
+      ansible.builtin.assert:
+        that: pihole_restart_necessary | bool
+        fail_msg: "A Pi-hole restart is not considered necessary, even though its configuration changed"
+
+    - name: Install Pi-hole again, without any configuration changes
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Pi-hole restart is still considered necessary
+      ansible.builtin.assert:
+        that:
+          - pihole_restart_necessary | bool
+          - pihole_container_stale | bool
+        fail_msg: >-
+          A Pi-hole restart is no longer considered necessary,
+          even though the running container was created from an older configuration
+
+    - name: Install Pi-hole again, in check mode
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+        apply:
+          check_mode: true
+
+    - name: Assert that a Pi-hole restart is still considered necessary in check mode
+      ansible.builtin.assert:
+        that:
+          - pihole_restart_necessary | bool
+          - pihole_container_stale | bool
+        fail_msg: "A Pi-hole restart is not considered necessary in check mode, even though the running container is stale"
+
+    - name: Assert that the original Pi-hole container is still running
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} pihole
+      register: pihole_container_id
+      changed_when: false
+      failed_when: pihole_container_id.stdout != pihole_original_container_id.stdout
+
+    # Emulates the service manager, which restarts services that are considered to need a restart.
+    - name: Restart Pi-hole, because a restart is considered necessary
+      ansible.builtin.systemd_service:
+        name: pihole.service
+        state: restarted
+        daemon_reload: true
+      when: pihole_restart_necessary | bool
+
+    - name: Retrieve the new Pi-hole container ID
+      ansible.builtin.command:
+        cmd: docker inspect --type=container --format={{ '{{' }}.Id{{ '}}' }} pihole
+      register: pihole_new_container_id
+      changed_when: false
+
+    - name: Assert that Pi-hole was restarted
+      ansible.builtin.assert:
+        that: pihole_new_container_id.stdout != pihole_original_container_id.stdout
+        fail_msg: "The Pi-hole container was not recreated"
+
+    - name: Install Pi-hole again, after the restart
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | basename }}"
+        tasks_from: install
+        public: true
+
+    - name: Assert that a Pi-hole restart is no longer considered necessary
+      ansible.builtin.assert:
+        that:
+          - not pihole_container_stale | bool
+          - not pihole_restart_necessary | bool
+        fail_msg: "A Pi-hole restart is considered necessary, even though the running container is up to date"
+
+- name: Run the default scenario's Pi-hole verification after the restart
+  ansible.builtin.import_playbook: ../default/verify.yml
+  vars:
+    pihole_verify_timezone: Europe/Sofia
+    pihole_verify_timezone_abbreviation: EET
