@@ -5,6 +5,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 ---
+- name: Fail if retired HTTP header settings are defined
+  ansible.builtin.fail:
+    msg: "The variable `{{ item }}` has been removed. Delete it from your configuration."
+  when: "lookup('ansible.builtin.varnames', ('^' + item + '$'), wantlist=True) | length > 0"
+  with_items:
+    - pihole_http_header_xss_protection
+    - pihole_floc_optout_enabled
+
 - name: Fail if required Pi-hole settings not defined
   ansible.builtin.fail:
     msg: >-
